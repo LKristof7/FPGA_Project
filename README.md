@@ -87,21 +87,5 @@ A hőmérséklet a jobb oldali digiteken jelenik meg tizedesponttal és `C` bet�
 
 A teljes lábkiosztás az `nexys_a7_sensor_uart.xdc` fájlban található.
 
-## Hibaelhárítás
 
-- **A terminálban semmi nem jelenik meg:** ellenőrizd a baudrate-et és a COM portot, és hogy az XDC-ben a `UART_RXD_OUT` a D4 lábra van kötve.
-- **A LED4 másodpercenként villog:** valamelyik szenzor nem válaszol, az olvasás időtúllépéssel ért véget.
-- **A LED2 sosem világít:** a gyorsulásmérő nincs mérési módban, vagy az SPI vonalak nincsenek jól kötve.
-- **A hőmérséklet 0 vagy hibás:** nézd meg a LED5-öt (I2C hiba) és az SDA felhúzást az XDC-ben.
-- **Bitstream-hiba a hiányzó lábak miatt:** az XDC-nek tartalmaznia kell az összes kimenetet (`LED`, `SEG`, `DP`, `AN`), és a `tilt_bar.v`, `seg7_temp.v` fájlt hozzá kell adni a projekthez.
 
-## Fejlesztés során talált hibák
-
-1. A UART adóláb hiányzott az XDC-ből, ezért nem jött adat.
-2. A gyorsulásmérő modul az egyórajeles start impulzust elvesztette, ezért időtúllépés lett.
-3. Az SPI írás utolsó órajele nem jött létre, ezért a szenzor nem lépett mérési módba.
-4. A formatter kézfogás nélkül küldött karaktereket, ezért minden második elveszett.
-
-## Szerző
-
-[Név] · [Neptun-kód]
