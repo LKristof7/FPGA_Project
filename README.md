@@ -1,134 +1,107 @@
-# Nexys A7 – Hőmérséklet- és gyorsulásmérő szenzorok UART-kapcsolattal
+# Hőmérséklet és gyorsulás beolvasása – Nexys A7
 
-## 1. A projekt célja
+Verilog projekt a Digilent Nexys A7 (Artix-7) kártyára. A kártyán található ADT7420 hőmérőt (I2C) és ADXL362 gyorsulásmérőt (SPI) olvassa ki, az adatokat másodpercenként egyszer szöveges sorként elküldi UART-on, a hőmérsékletet a 7 szegmenses kijelzőn is megjeleníti, a kártya dőlését pedig LED sávon mutatja.
 
-A projekt célja egy FPGA-alapú mérőrendszer megvalósítása a Digilent Nexys A7 fejlesztőpanelen.
+Példa a soros terminál kimenetére:
 
-A rendszer feladatai:
+```
+T=+25.3C X=+0.012g Y=-0.003g Z=+1.001g
+```
 
-- Az ADT7420 digitális hőmérséklet-érzékelő adatainak kiolvasása I²C kommunikációval.
-- Az ADXL362 gyorsulásmérő adatainak kiolvasása SPI kommunikációval.
-- A mért adatok feldolgozása és szöveges formátumba alakítása.
-- Az eredmények továbbítása UART soros kommunikáción keresztül számítógépre.
-- A rendszer működésének és hibáinak jelzése a fejlesztőpanel LED-jeivel.
+## Fájlok
 
-A fejlesztés Verilog nyelven, Xilinx Vivado 2022.2 környezetben történik.
+| Fájl | Szerep |
+| --- | --- |
+| `top.v` | Felső modul: vezérlő állapotgép, modulok összekötése, állapot-LED-ek |
+| `adt7420_reader.v` | Hőmérő kiolvasása I2C-n (cím: 0x4B, hőmérséklet-regiszter: 0x00) |
+| `adxl362_reader.v` | Gyorsulásmérő inicializálása és kiolvasása SPI-n (mód 0, SCLK = 1 MHz) |
+| `sensor_formatter.v` | A nyers értékekből 40 karakteres szöveges sor építése |
+| `uart_tx.v` | Soros adó, 115200 baud, 8N1 |
+| `seg7_temp.v` | Hőmérséklet kijelzése a 7 szegmenses kijelzőn |
+| `tilt_bar.v` | Gyorsulásérték átalakítása 9 LED-es dőlésjelzővé |
+| `nexys_a7_sensor_uart.xdc` | Lábkiosztás és órajel-megkötés |
+| `tick_gen.v` | Korábbi időalap-generátor, a végleges `top` nem használja |
 
-## 2. A jelenlegi program felépítése
+## Működés
 
-A projekt több különálló modulból áll.
+A `top` állapotgépe 10 Hz-cel (100 ms-onként) új mérést indít: előbb a hőmérőt, majd a gyorsulásmérőt olvassa ki. Minden tizedik mérés után a `sensor_formatter` egy szöveges sort küld a `uart_tx` modulnak, így a terminálon másodpercenként egy sor jelenik meg. Ha egy lépés 0,5 másodpercen belül nem fejeződik be, a LED4 jelzi az időtúllépést.
 
-| Modul                | Feladat                                        |
-| -------------------- | ---------------------------------------------- |
-| `top.v`              | Fő vezérlőmodul, a részegységek összehangolása |
-| `adt7420_reader.v`   | Hőmérséklet-érzékelő kezelése I²C-n            |
-| `adxl362_reader.v`   | Gyorsulásmérő kezelése SPI-n                   |
-| `sensor_formatter.v` | A mérési adatok szöveges formázása             |
-| `uart_tx.v`          | Adatok továbbítása UART-on                     |
+```
+WAIT → WTEMP → WACC → (10. minta?) → WFMT → WAIT
+              ↓ 0,5 s      ↓ 0,5 s
+          időtúllépés → LED4, vissza a WAIT-be
+```
 
-A `top.v` egy állapotgéppel vezérli a mérési folyamatot:
+### Mértékegységek
 
-1. Várakozás a mintavételi időpontra.
-2. Hőmérséklet kiolvasása.
-3. Gyorsulásadatok kiolvasása.
-4. Az adatok formázása.
-5. Az eredmények továbbítása UART-on.
+- **Hőmérséklet:** az ADT7420 13 bites alapmódjában a 16 bites regiszter értéke 128-cal osztva adja a hőmérsékletet °C-ban. A kimenet tizedfok pontosságú.
+- **Gyorsulás:** az ADXL362 ±2 g tartományban 1 LSB = 1 mg, a 12 bites érték előjelesen kiterjesztve közvetlenül ezredg. A kimenet g-ben, három tizedesjeggyel jelenik meg.
+- A szenzor a gravitációs gyorsulás vetületét méri a tengelyeken. Vízszintesen fekvő kártyánál Z ≈ +1 g, X és Y ≈ 0, ebből látszik a kártya dőlése.
 
-A mintavételezés jelenleg körülbelül másodpercenként történik.
+## Használat
 
-## 3. Mit sikerült eddig megvalósítani?
+1. Hozz létre egy Vivado projektet az Artix-7 XC7A100T-1CSG324C eszközre (Nexys A7-100T), vagy az A7-50T megfelelőjére.
+2. Add hozzá a `.v` fájlokat design source-ként, az `.xdc` fájlt constraints-ként. A felső modul a `top`.
+3. Generálj bitstreamet, és töltsd le a kártyára.
+4. Nyiss soros terminált (például PuTTY): **115200 baud, 8 adatbit, nincs paritás, 1 stopbit, flow control nélkül**. A COM port száma az Eszközkezelőben látszik.
+5. Másodpercenként egy sornak kell megjelennie a hőmérséklettel és a három tengely értékével.
 
-Sikeres lépések
+Reset: `CPU RESET` gomb (aktív alacsony).
 
-- A Vivado projekt létrehozása és szintetizálása.
-- A Nexys A7 panelhez szükséges lábkiosztások beállítása az XDC fájlban.
-- A bitstream sikeres előállítása.
-- A számítógép és az FPGA közötti JTAG-kapcsolat létrehozása.
-- Az FPGA programozása sikeresen megtörtént.
-- A rendszer órajele működik, amit a LED0 villogása is igazol.
-- Az ADT7420 I²C-olvasómodulját átdolgoztuk, különös tekintettel az I²C adatátvitelre és az ACK/NACK kezelésre.
-- Az új modullal a LED1 bekapcsol, ami a fő vezérlő szerint sikeres hőmérsékletolvasást jelez.
+## Kimenetek
 
-## 4. A jelenlegi LED-ek jelentése
+### LED-ek
 
-A legutóbbi programozás után a következő állapot látható:
+| LED | Jelentés |
+| --- | --- |
+| LED0 | Szívverés, villog, ha a rendszer él |
+| LED1 | Hőmérséklet beolvasása sikeres |
+| LED2 | Gyorsulásmérő beolvasása sikeres |
+| LED3 | Ment már ki adat UART-on |
+| LED4 | Időtúllépés volt egy beolvasásnál |
+| LED5 | I2C protokollhiba a hőmérőnél |
+| LED6 | A hőmérő olvasása lezárult (rövid impulzus) |
+| LED7–LED15 | Dőlésjelző az Y tengelyből, a LED11 a közép |
 
-| LED  | Funkció                                   | Jelenlegi állapot                                                            |
-| ---- | ----------------------------------------- | ---------------------------------------------------------------------------- |
-| LED0 | FPGA órajelének működését jelző heartbeat | Gyorsan villog                                                               |
-| LED1 | Sikeres hőmérsékletolvasás                | Folyamatosan világít                                                         |
-| LED2 | Sikeres gyorsulásadat-olvasás             | Nem világít                                                                  |
-| LED3 | Formázott adat rendelkezésre áll          | Nem világít                                                                  |
-| LED4 | Időtúllépés jelzése                       | Lassan villog                                                                |
-| LED5 | ADT7420 hibajelzése                       | A következő tesztnél ellenőrizendő                                           |
-| LED6 | `temp_done` jel                           | Közvetlenül egy rövid impulzust mutat, ezért szemmel nem feltétlenül látható |
+### Dőlésjelző küszöbei (Y gyorsulás)
 
-Mit jelent ez?
+| Y gyorsulás (mg) | Világító LED-ek |
+| --- | --- |
+| -100 és 100 között | LED11 (közép) |
+| ≥ 100, ≥ 250, ≥ 450, ≥ 700 | LED12, majd LED13, LED14, LED15 egymás után |
+| ≤ -100, ≤ -250, ≤ -450, ≤ -700 | LED10, majd LED9, LED8, LED7 egymás után |
 
-- A LED0 igazolja, hogy az FPGA fő órajele működik.
-- A LED1 azt mutatja, hogy a fő vezérlő érzékelte a hőmérsékletolvasás befejezését, és akkor nem jelzett ADT7420-hibát.
-- A LED4 azt jelzi, hogy a vezérlő valamelyik további feldolgozási szakaszban időtúllépést érzékelt.
+### 7 szegmenses kijelző
 
-A jelenlegi állapot alapján a következő vizsgálati cél az ADXL362 kommunikációja, illetve az utána következő adatfeldolgozás. A LED2 és LED3 állapota miatt egyelőre nem állíthatjuk biztosan, hogy a gyorsulásmérő adatolvasása sikeres.
+A hőmérséklet a jobb oldali digiteken jelenik meg tizedesponttal és `C` betűvel (például ` 25.3C`). Negatív érték esetén a számjegyektől balra egy `-` jel látszik.
 
-## 5. A további fejlesztési és hibakeresési terv
+## Lábkiosztás (kivonat)
 
-1\. ADT7420 modul végleges ellenőrzése
+| Jel | Láb | Megjegyzés |
+| --- | --- | --- |
+| `CLK100MHZ` | E3 | 100 MHz órajel |
+| `CPU_RESETN` | C12 | Reset gomb |
+| `TMP_SCL`, `TMP_SDA` | C14, C15 | ADT7420 I2C, az SDA-n felhúzás (PULLUP) |
+| `ACL_MISO`, `ACL_MOSI`, `ACL_SCLK`, `ACL_CSN` | E15, F14, F15, D15 | ADXL362 SPI |
+| `UART_RXD_OUT` | D4 | Az FPGA adója a USB-UART felé (nem a C4!) |
 
-- Az I²C kommunikáció szimulációja.
-- A hőmérsékletregiszter két byte-jának ellenőrzése.
-- ACK/NACK jelzések ellenőrzése.
-- A beolvasott hőmérsékleti érték ellenőrzése.
+A teljes lábkiosztás az `nexys_a7_sensor_uart.xdc` fájlban található.
 
-2\. ADXL362 modul ellenőrzése
+## Hibaelhárítás
 
-- SPI órajel és adatvonalak vizsgálata.
-- A szenzor inicializálásának ellenőrzése.
-- Az X, Y és Z tengely adatainak ellenőrzése.
-- Az `acc_done` és `acc_error` jelek vizsgálata.
+- **A terminálban semmi nem jelenik meg:** ellenőrizd a baudrate-et és a COM portot, és hogy az XDC-ben a `UART_RXD_OUT` a D4 lábra van kötve.
+- **A LED4 másodpercenként villog:** valamelyik szenzor nem válaszol, az olvasás időtúllépéssel ért véget.
+- **A LED2 sosem világít:** a gyorsulásmérő nincs mérési módban, vagy az SPI vonalak nincsenek jól kötve.
+- **A hőmérséklet 0 vagy hibás:** nézd meg a LED5-öt (I2C hiba) és az SDA felhúzást az XDC-ben.
+- **Bitstream-hiba a hiányzó lábak miatt:** az XDC-nek tartalmaznia kell az összes kimenetet (`LED`, `SEG`, `DP`, `AN`), és a `tilt_bar.v`, `seg7_temp.v` fájlt hozzá kell adni a projekthez.
 
-3\. Adatfeldolgozás ellenőrzése
+## Fejlesztés során talált hibák
 
-- A `sensor_formatter.v` modul működésének vizsgálata.
-- A formázott adatok helyességének ellenőrzése.
-- A `fmt_valid` és `fmt_done` jelzések vizsgálata.
+1. A UART adóláb hiányzott az XDC-ből, ezért nem jött adat.
+2. A gyorsulásmérő modul az egyórajeles start impulzust elvesztette, ezért időtúllépés lett.
+3. Az SPI írás utolsó órajele nem jött létre, ezért a szenzor nem lépett mérési módba.
+4. A formatter kézfogás nélkül küldött karaktereket, ezért minden második elveszett.
 
-4\. UART kommunikáció ellenőrzése
+## Szerző
 
-- A 115200 baud sebesség ellenőrzése.
-- A UART TX kimenet vizsgálata.
-- A PuTTY terminálon megjelenő adatok ellenőrzése.
-
-5\. A teljes rendszer tesztelése
-
-Ha minden részegység külön-külön működik, következhet a teljes mérőrendszer tesztelése, majd a végleges bitstream elkészítése.
-
-## 6. Hol tart most a fejlesztés?
-
-## Fejlesztési állapot
-
-FPGA projekt és programozás
-
-Működik
-
-Fő órajel és vezérlés
-
-Működik
-
-ADT7420 hőmérsékletolvasás
-
-Továbbjut a vezérlés
-
-ADXL362 gyorsulásmérő
-
-Ellenőrzés alatt
-
-Adatformázás
-
-Ellenőrzés alatt
-
-UART adatküldés
-
-Még nem igazolt
-
-Fontos: az ADT7420 sikeresnek látszó működését egyelőre a vezérlő LED-jelzése támasztja alá; a tényleges mért hőmérsékleti értéket és az I²C tranzakciót még szimulációval vagy logikai analizátorral is ellenőrizni kell.
+[Név] · [Neptun-kód]
